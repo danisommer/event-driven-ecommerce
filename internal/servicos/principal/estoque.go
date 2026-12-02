@@ -2,15 +2,22 @@ package principal
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
+
+	"ecommerce/internal/comum/gql"
 )
 
 const tempoLimiteEstoque = 3 * time.Second
+
+const (
+	consultaDisponiveis = `query ProdutosDisponiveis {
+	produtosDisponiveis { id nome categoria preco precoOriginal quantidade }
+}`
+	consultaProduto = `query Produto($id: ID!) {
+	produto(id: $id) { id nome categoria preco precoOriginal quantidade }
+}`
+)
 
 // Produto é um produto como o MS Estoque o descreve. Preco já é o que vale
 // agora; PrecoOriginal só vem preenchido quando há promoção.
@@ -19,73 +26,43 @@ type Produto struct {
 	Nome          string  `json:"nome"`
 	Categoria     string  `json:"categoria"`
 	Preco         float64 `json:"preco"`
-	PrecoOriginal float64 `json:"preco_original,omitempty"`
+	PrecoOriginal float64 `json:"precoOriginal"`
 	Quantidade    int     `json:"quantidade"`
 }
 
-// ClienteEstoque consulta o MS Estoque por HTTP.
+// ClienteEstoque consulta o MS Estoque pela API GraphQL dele.
 type ClienteEstoque struct {
-	urlBase string
-	cliente *http.Client
+	cliente *gql.Cliente
 }
 
-// NovoClienteEstoque aponta para o MS Estoque em urlBase.
+// NovoClienteEstoque aponta para o MS Estoque em urlBase, no endpoint
+// /graphql.
 func NovoClienteEstoque(urlBase string) *ClienteEstoque {
-	return &ClienteEstoque{
-		urlBase: strings.TrimRight(urlBase, "/"),
-		cliente: &http.Client{Timeout: tempoLimiteEstoque},
-	}
+	return &ClienteEstoque{cliente: gql.NovoCliente(strings.TrimRight(urlBase, "/")+"/graphql", tempoLimiteEstoque)}
 }
 
-// Disponiveis lista os produtos com saldo, via GET /produtos.
+// Disponiveis lista os produtos com saldo, pela query produtosDisponiveis.
 func (c *ClienteEstoque) Disponiveis(ctx context.Context) ([]Produto, error) {
-	var produtos []Produto
-	status, err := c.obter(ctx, "/produtos", &produtos)
-	if err != nil {
+	var data struct {
+		ProdutosDisponiveis []Produto `json:"produtosDisponiveis"`
+	}
+	if err := c.cliente.Consultar(ctx, consultaDisponiveis, nil, &data); err != nil {
 		return nil, err
 	}
-	if status != http.StatusOK {
-		return nil, fmt.Errorf("o Estoque respondeu %d em GET /produtos", status)
-	}
-	return produtos, nil
+	return data.ProdutosDisponiveis, nil
 }
 
-// Produto busca um produto com qualquer saldo, via GET /produtos/{id}. O
-// segundo retorno é falso quando o Estoque responde 404.
+// Produto busca um produto com qualquer saldo, pela query produto(id). O
+// segundo retorno é falso quando o Estoque responde nulo.
 func (c *ClienteEstoque) Produto(ctx context.Context, id string) (Produto, bool, error) {
-	var produto Produto
-	status, err := c.obter(ctx, "/produtos/"+url.PathEscape(id), &produto)
-
-	switch {
-	case err != nil:
+	var data struct {
+		Produto *Produto `json:"produto"`
+	}
+	if err := c.cliente.Consultar(ctx, consultaProduto, map[string]any{"id": id}, &data); err != nil {
 		return Produto{}, false, err
-	case status == http.StatusNotFound:
+	}
+	if data.Produto == nil {
 		return Produto{}, false, nil
-	case status != http.StatusOK:
-		return Produto{}, false, fmt.Errorf("o Estoque respondeu %d em GET /produtos/%s", status, id)
-	default:
-		return produto, true, nil
 	}
-}
-
-// obter faz o GET e, com resposta 200, decodifica o JSON em destino.
-func (c *ClienteEstoque) obter(ctx context.Context, caminho string, destino any) (int, error) {
-	requisicao, err := http.NewRequestWithContext(ctx, http.MethodGet, c.urlBase+caminho, nil)
-	if err != nil {
-		return 0, fmt.Errorf("montando requisição ao Estoque: %w", err)
-	}
-
-	resposta, err := c.cliente.Do(requisicao)
-	if err != nil {
-		return 0, fmt.Errorf("chamando o Estoque em %s: %w", c.urlBase, err)
-	}
-	defer resposta.Body.Close()
-
-	if resposta.StatusCode != http.StatusOK {
-		return resposta.StatusCode, nil
-	}
-	if err := json.NewDecoder(resposta.Body).Decode(destino); err != nil {
-		return 0, fmt.Errorf("lendo resposta do Estoque: %w", err)
-	}
-	return resposta.StatusCode, nil
+	return *data.Produto, true, nil
 }

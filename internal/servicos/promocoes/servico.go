@@ -2,16 +2,14 @@
 //
 // Consome interesse.promocao e interesse.cancelado para manter, no SQLite, os
 // e-mails inscritos em cada categoria. A cada intervalo gera uma promoção de
-// um produto das categorias que têm inscritos, publica promocao.criada para o
-// Estoque passar a cobrar o preço promocional e envia um e-mail a cada
-// inscrito da categoria pela API de e-mail.
+// um produto das categorias que têm inscritos e publica promocao.gerada com os
+// inscritos da categoria: o Estoque passa a cobrar o preço promocional e o
+// Principal avisa os inscritos por GraphQL Subscription.
 package promocoes
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"html"
 	"log"
 	"math"
 	"math/rand/v2"
@@ -34,11 +32,6 @@ const (
 	DESCONTO_VALIDADE_MAX_HORAS = 10
 )
 
-// Notificador envia um e-mail.
-type Notificador interface {
-	Enviar(ctx context.Context, para, assunto, corpoHTML string) error
-}
-
 // Promocao é um desconto temporário num produto.
 type Promocao struct {
 	ProdutoID string
@@ -53,14 +46,13 @@ type Promocao struct {
 // Servico guarda as inscrições e dispara as promoções.
 type Servico struct {
 	repositorio *Repositorio
-	notificador Notificador
 	publicador  Publicador
 	intervalo   time.Duration
 }
 
 // NovoServico monta o serviço, que gera uma promoção a cada intervalo.
-func NovoServico(repositorio *Repositorio, notificador Notificador, publicador Publicador, intervalo time.Duration) *Servico {
-	return &Servico{repositorio: repositorio, notificador: notificador, publicador: publicador, intervalo: intervalo}
+func NovoServico(repositorio *Repositorio, publicador Publicador, intervalo time.Duration) *Servico {
+	return &Servico{repositorio: repositorio, publicador: publicador, intervalo: intervalo}
 }
 
 // Tratar é o ponto de entrada do consumidor: despacha pela routing key.
@@ -129,11 +121,9 @@ func (s *Servico) EnviarPromocoes(ctx context.Context) error {
 	}
 }
 
-// Promover gera uma promoção de um produto das categorias com inscritos,
-// publica promocao.criada e envia um e-mail a cada inscrito da categoria. Sem
-// inscritos, não gera nada. Se a publicação falhar, nenhum e-mail sai, para a
-// loja não anunciar um preço que não vai cobrar. A falha no envio para um
-// e-mail não impede o envio para os demais.
+// Promover gera uma promoção de um produto das categorias com inscritos e
+// publica promocao.gerada com os e-mails inscritos na categoria do produto.
+// Sem inscritos, não gera nada.
 func (s *Servico) Promover(ctx context.Context) error {
 	categorias, err := s.repositorio.CategoriasComInscritos(ctx)
 	if err != nil {
@@ -146,34 +136,28 @@ func (s *Servico) Promover(ctx context.Context) error {
 		return nil
 	}
 
-	err = s.publicador.PublicarECommerce(ctx, evento.PromocaoCriada, evento.DadosPromocaoCriada{
-		ProdutoID:        promocao.ProdutoID,
-		PrecoPromocional: promocao.PrecoPor,
-		Desconto:         promocao.Desconto,
-		ValidaAte:        promocao.ValidaAte,
-	})
-	if err != nil {
-		return fmt.Errorf("publicando a promoção de %s (nenhum e-mail enviado): %w", promocao.Nome, err)
-	}
-
 	inscritos, err := s.repositorio.Inscritos(ctx, promocao.Categoria)
 	if err != nil {
 		return err
 	}
 
-	log.Printf("promoção: %s (categoria %s) de %s por %s, para %d inscrito(s)",
-		promocao.Nome, promocao.Categoria, moeda(promocao.PrecoDe), moeda(promocao.PrecoPor), len(inscritos))
-
-	assunto, corpo := montarEmail(promocao)
-	var falhas []error
-	for _, email := range inscritos {
-		if err := s.notificador.Enviar(ctx, email, assunto, corpo); err != nil {
-			falhas = append(falhas, fmt.Errorf("%s: %w", email, err))
-			continue
-		}
-		log.Printf("e-mail da promoção enviado para %s", email)
+	err = s.publicador.PublicarECommerce(ctx, evento.PromocaoGerada, evento.DadosPromocaoGerada{
+		ProdutoID:        promocao.ProdutoID,
+		Nome:             promocao.Nome,
+		Categoria:        promocao.Categoria,
+		PrecoOriginal:    promocao.PrecoDe,
+		PrecoPromocional: promocao.PrecoPor,
+		Desconto:         promocao.Desconto,
+		ValidaAte:        promocao.ValidaAte,
+		Destinatarios:    inscritos,
+	})
+	if err != nil {
+		return fmt.Errorf("publicando a promoção de %s: %w", promocao.Nome, err)
 	}
-	return errors.Join(falhas...)
+
+	log.Printf("promoção publicada: %s (categoria %s) de %s por %s, para %d inscrito(s)",
+		promocao.Nome, promocao.Categoria, moeda(promocao.PrecoDe), moeda(promocao.PrecoPor), len(inscritos))
+	return nil
 }
 
 // gerarPromocao sorteia um produto das categorias informadas e um desconto,
@@ -201,18 +185,6 @@ func gerarPromocao(categorias []string, agora time.Time) (Promocao, bool) {
 		Desconto:  desconto,
 		ValidaAte: agora.Add(validade),
 	}, true
-}
-
-// montarEmail devolve o assunto e o corpo HTML do e-mail da promoção.
-func montarEmail(p Promocao) (string, string) {
-	assunto := fmt.Sprintf("Promoção: %s com %d%% de desconto", p.Nome, p.Desconto)
-	corpo := fmt.Sprintf(`<h2>%s</h2>
-<p>De <s>%s</s> por <strong>%s</strong> (%d%% de desconto).</p>
-<p>Válida até %s.</p>
-<p style="color:#6b7785;font-size:12px">Você recebe este e-mail porque se inscreveu nas promoções da categoria %s.</p>`,
-		html.EscapeString(p.Nome), moeda(p.PrecoDe), moeda(p.PrecoPor), p.Desconto,
-		p.ValidaAte.Format("02/01/2006 15:04"), p.Categoria)
-	return assunto, corpo
 }
 
 // moeda formata no padrão brasileiro: R$ 4.500,00.

@@ -9,10 +9,23 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"ecommerce/internal/comum/catalogo"
 	"ecommerce/internal/comum/evento"
 )
+
+// Avisos recebe o que o Principal repassa ao frontend em tempo real, pelas
+// GraphQL Subscriptions.
+type Avisos interface {
+	PedidoMudou(Pedido)
+	PromocaoGerada(promocao Promocao, destinatarios []string)
+}
+
+type semAvisos struct{}
+
+func (semAvisos) PedidoMudou(Pedido)                {}
+func (semAvisos) PromocaoGerada(Promocao, []string) {}
 
 // Estoque é o pedaço da API do MS Estoque que o Principal consulta.
 type Estoque interface {
@@ -20,7 +33,8 @@ type Estoque interface {
 	Produto(ctx context.Context, id string) (Produto, bool, error)
 }
 
-// Erros das operações pedidas pelo frontend, que a API traduz em status HTTP.
+// Erros das operações pedidas pelo frontend, que a API traduz em códigos de
+// erro GraphQL.
 var (
 	ErrPedidoInvalido      = errors.New("pedido inválido")
 	ErrInteresseInvalido   = errors.New("interesse inválido")
@@ -34,6 +48,17 @@ type ItemSolicitado struct {
 	Quantidade int    `json:"quantidade"`
 }
 
+// Promocao é uma promoção gerada pelo MS Promoções, como chega ao frontend.
+type Promocao struct {
+	ProdutoID string
+	Nome      string
+	Categoria string
+	PrecoDe   float64
+	PrecoPor  float64
+	Desconto  int
+	ValidaAte time.Time
+}
+
 // Servico junta as regras do Gateway: monta pedidos com os preços do Estoque,
 // reage aos eventos que mudam o status e publica os eventos das ações do
 // usuário. O mutex faz cada mudança de status, venha ela de um evento ou de um
@@ -44,16 +69,17 @@ type Servico struct {
 	registro   *Registro
 	estoque    Estoque
 	publicador Publicador
-	avisar     func(Pedido)
+	avisos     Avisos
 }
 
-// NovoServico monta o serviço. avisar recebe cada pedido que mudou, para o
-// SSE repassar ao frontend.
-func NovoServico(registro *Registro, estoque Estoque, publicador Publicador, avisar func(Pedido)) *Servico {
-	if avisar == nil {
-		avisar = func(Pedido) {}
+// NovoServico monta o serviço. avisos recebe cada pedido que mudou e cada
+// promoção gerada, para as subscriptions repassarem ao frontend; nil
+// descarta os avisos.
+func NovoServico(registro *Registro, estoque Estoque, publicador Publicador, avisos Avisos) *Servico {
+	if avisos == nil {
+		avisos = semAvisos{}
 	}
-	return &Servico{registro: registro, estoque: estoque, publicador: publicador, avisar: avisar}
+	return &Servico{registro: registro, estoque: estoque, publicador: publicador, avisos: avisos}
 }
 
 // Tratar é o ponto de entrada do consumidor: despacha pela routing key.
@@ -74,6 +100,8 @@ func (s *Servico) Tratar(ctx context.Context, env evento.Envelope) error {
 		return s.aoPagamentoRecusado(ctx, env)
 	case evento.PedidoEnviado:
 		return s.aoPedidoEnviado(env)
+	case evento.PromocaoGerada:
+		return s.aoPromocaoGerada(env)
 	default:
 		return nil
 	}
@@ -147,6 +175,28 @@ func (s *Servico) aoPedidoEnviado(env evento.Envelope) error {
 	return nil
 }
 
+// aoPromocaoGerada repassa a promoção aos e-mails inscritos na categoria
+// dela, que o Promoções envia junto no evento.
+func (s *Servico) aoPromocaoGerada(env evento.Envelope) error {
+	var dados evento.DadosPromocaoGerada
+	if err := env.DecodificarDados(&dados); err != nil {
+		return err
+	}
+
+	promocao := Promocao{
+		ProdutoID: dados.ProdutoID,
+		Nome:      dados.Nome,
+		Categoria: dados.Categoria,
+		PrecoDe:   dados.PrecoOriginal,
+		PrecoPor:  dados.PrecoPromocional,
+		Desconto:  dados.Desconto,
+		ValidaAte: dados.ValidaAte,
+	}
+	log.Printf("promoção de %s (categoria %s) para %d inscrito(s)", promocao.Nome, promocao.Categoria, len(dados.Destinatarios))
+	s.avisos.PromocaoGerada(promocao, dados.Destinatarios)
+	return nil
+}
+
 func (s *Servico) mudarStatus(pedidoID string, status Status, detalhe string) {
 	pedido, err := s.registro.Atualizar(pedidoID, status, detalhe)
 	s.notificar(pedidoID, pedido, err)
@@ -164,7 +214,7 @@ func (s *Servico) notificar(pedidoID string, pedido Pedido, err error) {
 		log.Printf("atualizando o pedido %s: %v", pedidoID, err)
 	default:
 		log.Printf("pedido %s → %s (%s)", pedidoID, pedido.Status, pedido.Detalhe)
-		s.avisar(pedido)
+		s.avisos.PedidoMudou(pedido)
 	}
 }
 
@@ -228,7 +278,7 @@ func (s *Servico) CriarPedido(ctx context.Context, clienteID, cliente string, so
 	}
 
 	pedido := s.registro.Criar(clienteID, cliente, itens)
-	s.avisar(pedido)
+	s.avisos.PedidoMudou(pedido)
 
 	err = s.publicador.PublicarECommerce(ctx, evento.PedidoCriado, evento.DadosPedidoCriado{
 		PedidoID: pedido.ID,
@@ -296,7 +346,7 @@ func (s *Servico) CancelarPedido(ctx context.Context, pedidoID, clienteID string
 		return Pedido{}, err
 	}
 	log.Printf("pedido %s cancelado pelo cliente", pedidoID)
-	s.avisar(cancelado)
+	s.avisos.PedidoMudou(cancelado)
 	return cancelado, nil
 }
 

@@ -4,9 +4,8 @@
 //
 // Consome interesse.promocao e interesse.cancelado da exchange eCommerce e
 // guarda as inscrições no SQLite (PROMOCOES_BANCO). A cada
-// PROMOCOES_INTERVALO gera uma promoção, publica promocao.criada e envia os
-// e-mails pela Resend (RESEND_API_KEY, EMAIL_REMETENTE); sem a chave, só
-// registra os e-mails no log.
+// PROMOCOES_INTERVALO gera uma promoção e publica promocao.gerada com os
+// e-mails inscritos na categoria.
 package main
 
 import (
@@ -28,7 +27,6 @@ import (
 const (
 	bancoPadrao     = "promocoes.db"
 	intervaloPadrao = "2m"
-	remetentePadrao = "Loja SD <onboarding@resend.dev>"
 )
 
 func main() {
@@ -72,7 +70,7 @@ func executar(ctx context.Context) error {
 	}
 
 	publicador := mensageria.NovoPublicador(conexao, chaveiro)
-	servico := promocoes.NovoServico(repositorio, notificador(), publicador, intervalo)
+	servico := promocoes.NovoServico(repositorio, publicador, intervalo)
 
 	consumidor, err := mensageria.NovoConsumidor(conexao, evento.FilaPromocoes, chaveiro)
 	if err != nil {
@@ -105,15 +103,4 @@ func lerIntervalo() (time.Duration, error) {
 		return 0, fmt.Errorf("PROMOCOES_INTERVALO=%q inválido: use algo como 30s ou 2m", bruto)
 	}
 	return intervalo, nil
-}
-
-// notificador usa a Resend quando RESEND_API_KEY está definida e, sem ela,
-// só registra os e-mails no log.
-func notificador() promocoes.Notificador {
-	chave := os.Getenv("RESEND_API_KEY")
-	if chave == "" {
-		log.Printf("RESEND_API_KEY não definida: os e-mails serão só registrados no log")
-		return promocoes.RegistroDeEmail{}
-	}
-	return promocoes.NovoResend(chave, rest.Ambiente("EMAIL_REMETENTE", remetentePadrao))
 }

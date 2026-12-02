@@ -3,6 +3,7 @@ module ecommerce
 go 1.26.0
 
 require (
+	github.com/graph-gophers/graphql-go v1.11.2
 	github.com/rabbitmq/amqp091-go v1.14.0
 	modernc.org/sqlite v1.61.0
 )
