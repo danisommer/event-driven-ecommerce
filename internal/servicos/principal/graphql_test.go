@@ -229,7 +229,7 @@ func proximoNext(t *testing.T, linhas *bufio.Scanner) respostaGraphQL {
 func TestSubscriptionEntregaAMudancaDoPedidoAoDono(t *testing.T) {
 	handler, servico, _ := montarAPI(t)
 	servidor := httptest.NewServer(handler)
-	defer servidor.Close()
+	t.Cleanup(servidor.Close)
 
 	linhas := assinar(t, servidor, `subscription($clienteId: ID!) { pedidoAtualizado(clienteId: $clienteId) { id status } }`,
 		map[string]any{"clienteId": "cliente-1"})
@@ -258,7 +258,7 @@ func TestSubscriptionEntregaAMudancaDoPedidoAoDono(t *testing.T) {
 func TestSubscriptionEntregaAPromocaoAoInscrito(t *testing.T) {
 	handler, servico, _ := montarAPI(t)
 	servidor := httptest.NewServer(handler)
-	defer servidor.Close()
+	t.Cleanup(servidor.Close)
 
 	linhas := assinar(t, servidor, `subscription($email: String!) { promocaoGerada(email: $email) { produtoId nome precoPor desconto } }`,
 		map[string]any{"email": "Ana@Exemplo.com"})
@@ -293,7 +293,7 @@ func TestSubscriptionEntregaAPromocaoAoInscrito(t *testing.T) {
 func TestSubscriptionComEmailInvalidoDevolveErroECompleta(t *testing.T) {
 	handler, _, _ := montarAPI(t)
 	servidor := httptest.NewServer(handler)
-	defer servidor.Close()
+	t.Cleanup(servidor.Close)
 
 	linhas := assinar(t, servidor, `subscription { promocaoGerada(email: "fulano") { produtoId } }`, nil)
 
