@@ -1,9 +1,9 @@
 // Package estoque implementa o microsserviço de gerenciamento de estoque.
 //
 // Consome pedido.criado e pedido.excluido; publica pedido.estoque_ok ou
-// estoque.indisponivel. Consome também promocao.criada, para vender o produto
+// estoque.indisponivel. Consome também promocao.gerada, para vender o produto
 // pelo preço promocional até a validade. Guarda produtos, reservas e
-// promoções num banco SQLite e expõe a consulta de produtos por HTTP.
+// promoções num banco SQLite e expõe a consulta de produtos por GraphQL.
 package estoque
 
 import (
@@ -42,8 +42,8 @@ func (s *Servico) Tratar(ctx context.Context, env evento.Envelope) error {
 		return s.aoPedidoCriado(ctx, env)
 	case evento.PedidoExcluido:
 		return s.aoPedidoExcluido(ctx, env)
-	case evento.PromocaoCriada:
-		return s.aoPromocaoCriada(ctx, env)
+	case evento.PromocaoGerada:
+		return s.aoPromocaoGerada(ctx, env)
 	default:
 		log.Printf("evento %s ignorado: não é assunto do Estoque", env.Tipo)
 		return nil
@@ -200,11 +200,11 @@ func (s *Servico) aoPedidoExcluido(ctx context.Context, env evento.Envelope) err
 	return nil
 }
 
-// aoPromocaoCriada guarda o preço promocional do produto. Até a validade,
+// aoPromocaoGerada guarda o preço promocional do produto. Até a validade,
 // as consultas de produto, e com elas os pedidos montados pelo Gateway,
 // passam a usar esse preço.
-func (s *Servico) aoPromocaoCriada(ctx context.Context, env evento.Envelope) error {
-	var promocao evento.DadosPromocaoCriada
+func (s *Servico) aoPromocaoGerada(ctx context.Context, env evento.Envelope) error {
+	var promocao evento.DadosPromocaoGerada
 	if err := env.DecodificarDados(&promocao); err != nil {
 		return err
 	}

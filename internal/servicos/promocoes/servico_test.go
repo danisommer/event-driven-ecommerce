@@ -6,31 +6,12 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"ecommerce/internal/comum/catalogo"
 	"ecommerce/internal/comum/evento"
 )
-
-type emailEnviado struct {
-	para    string
-	assunto string
-}
-
-type notificadorFalso struct {
-	enviados   []emailEnviado
-	falharPara string
-}
-
-func (n *notificadorFalso) Enviar(_ context.Context, para, assunto, _ string) error {
-	n.enviados = append(n.enviados, emailEnviado{para: para, assunto: assunto})
-	if para == n.falharPara {
-		return errors.New("destinatário recusado")
-	}
-	return nil
-}
 
 type publicado struct {
 	chave string
@@ -60,12 +41,19 @@ func abrirBanco(t *testing.T, caminho string) *Repositorio {
 	return repositorio
 }
 
-func montar(t *testing.T) (*Servico, *Repositorio, *notificadorFalso, *publicadorFalso) {
+func montar(t *testing.T) (*Servico, *Repositorio, *publicadorFalso) {
 	t.Helper()
 	repositorio := abrirBanco(t, filepath.Join(t.TempDir(), "promocoes.db"))
-	notificador := &notificadorFalso{}
 	publicador := &publicadorFalso{}
-	return NovoServico(repositorio, notificador, publicador, time.Minute), repositorio, notificador, publicador
+	return NovoServico(repositorio, publicador, time.Minute), repositorio, publicador
+}
+
+func promocaoPublicada(t *testing.T, publicador *publicadorFalso) evento.DadosPromocaoGerada {
+	t.Helper()
+	if len(publicador.publicados) != 1 || publicador.publicados[0].chave != evento.PromocaoGerada {
+		t.Fatalf("esperava publicar %s, publicou %+v", evento.PromocaoGerada, publicador.publicados)
+	}
+	return publicador.publicados[0].dados.(evento.DadosPromocaoGerada)
 }
 
 func tratar(t *testing.T, s *Servico, tipo string, dados any) {
@@ -96,7 +84,7 @@ func exigirInscritos(t *testing.T, repositorio *Repositorio, categoria string, e
 }
 
 func TestInteresseNovoSubstituiAsCategorias(t *testing.T) {
-	s, repositorio, _, _ := montar(t)
+	s, repositorio, _ := montar(t)
 
 	inscrever(t, s, "ana@exemplo.com", "A", "B")
 	inscrever(t, s, "ana@exemplo.com", "C")
@@ -107,7 +95,7 @@ func TestInteresseNovoSubstituiAsCategorias(t *testing.T) {
 }
 
 func TestCancelamentoRemoveTodasAsCategorias(t *testing.T) {
-	s, repositorio, _, _ := montar(t)
+	s, repositorio, _ := montar(t)
 	inscrever(t, s, "ana@exemplo.com", "A", "B")
 
 	tratar(t, s, evento.InteresseCancelado, evento.DadosInteresseCancelado{Email: "ana@exemplo.com"})
@@ -118,7 +106,7 @@ func TestCancelamentoRemoveTodasAsCategorias(t *testing.T) {
 }
 
 func TestInteresseSemCategoriasEDescartado(t *testing.T) {
-	s, _, _, _ := montar(t)
+	s, _, _ := montar(t)
 
 	env, err := evento.NovoEnvelope(evento.InteressePromocao, evento.ServicoPrincipal,
 		evento.DadosInteressePromocao{Email: "ana@exemplo.com"})
@@ -138,14 +126,14 @@ func TestInscricoesSobrevivemAReabrirOBanco(t *testing.T) {
 	if err != nil {
 		t.Fatalf("abrindo banco: %v", err)
 	}
-	inscrever(t, NovoServico(primeiro, &notificadorFalso{}, &publicadorFalso{}, time.Minute), "ana@exemplo.com", "B")
+	inscrever(t, NovoServico(primeiro, &publicadorFalso{}, time.Minute), "ana@exemplo.com", "B")
 	primeiro.Fechar()
 
 	exigirInscritos(t, abrirBanco(t, caminho), "B", "ana@exemplo.com")
 }
 
 func TestPromocaoVaiSoParaOsInscritosDaCategoria(t *testing.T) {
-	s, _, notificador, _ := montar(t)
+	s, _, publicador := montar(t)
 	inscrever(t, s, "ana@exemplo.com", "A")
 	inscrever(t, s, "bruno@exemplo.com", "A", "C")
 
@@ -153,85 +141,57 @@ func TestPromocaoVaiSoParaOsInscritosDaCategoria(t *testing.T) {
 		t.Fatalf("promovendo: %v", err)
 	}
 
-	var destinatarios []string
-	for _, e := range notificador.enviados {
-		destinatarios = append(destinatarios, e.para)
-		if !strings.HasPrefix(e.assunto, "Promoção: ") {
-			t.Fatalf("assunto inesperado: %q", e.assunto)
-		}
-	}
-
+	dados := promocaoPublicada(t, publicador)
 	switch {
-	case slices.Equal(destinatarios, []string{"ana@exemplo.com", "bruno@exemplo.com"}):
-	case slices.Equal(destinatarios, []string{"bruno@exemplo.com"}):
+	case dados.Categoria == "A" && slices.Equal(dados.Destinatarios, []string{"ana@exemplo.com", "bruno@exemplo.com"}):
+	case dados.Categoria == "C" && slices.Equal(dados.Destinatarios, []string{"bruno@exemplo.com"}):
 	default:
-		t.Fatalf("a promoção foi para quem não está inscrito na categoria dela: %v", destinatarios)
+		t.Fatalf("a promoção da categoria %s foi para %v", dados.Categoria, dados.Destinatarios)
 	}
 }
 
 func TestSemInscritosNaoGeraPromocao(t *testing.T) {
-	s, _, notificador, _ := montar(t)
+	s, _, publicador := montar(t)
 
 	if err := s.Promover(context.Background()); err != nil {
 		t.Fatalf("promovendo: %v", err)
 	}
-	if len(notificador.enviados) != 0 {
-		t.Fatalf("sem inscritos, nenhum e-mail deveria sair, saíram %d", len(notificador.enviados))
+	if len(publicador.publicados) != 0 {
+		t.Fatalf("sem inscritos, nada deveria ser publicado, publicou %+v", publicador.publicados)
 	}
 }
 
-func TestFalhaNumEmailNaoImpedeOsOutros(t *testing.T) {
-	s, _, notificador, _ := montar(t)
-	notificador.falharPara = "ana@exemplo.com"
-	inscrever(t, s, "ana@exemplo.com", "B")
-	inscrever(t, s, "bruno@exemplo.com", "B")
-
-	err := s.Promover(context.Background())
-
-	if err == nil || !strings.Contains(err.Error(), "ana@exemplo.com") {
-		t.Fatalf("esperava erro apontando ana@exemplo.com, veio %v", err)
-	}
-	if len(notificador.enviados) != 2 {
-		t.Fatalf("os dois inscritos deveriam ter sido tentados, foram %d", len(notificador.enviados))
-	}
-}
-
-func TestPromocaoEPublicadaParaOEstoque(t *testing.T) {
-	s, _, notificador, publicador := montar(t)
+func TestPromocaoPublicadaLevaOProdutoEOsPrecos(t *testing.T) {
+	s, _, publicador := montar(t)
 	inscrever(t, s, "ana@exemplo.com", "B")
 
 	if err := s.Promover(context.Background()); err != nil {
 		t.Fatalf("promovendo: %v", err)
 	}
 
-	if len(publicador.publicados) != 1 || publicador.publicados[0].chave != evento.PromocaoCriada {
-		t.Fatalf("esperava publicar %s, publicou %+v", evento.PromocaoCriada, publicador.publicados)
-	}
-	dados := publicador.publicados[0].dados.(evento.DadosPromocaoCriada)
+	dados := promocaoPublicada(t, publicador)
 	produto, existe := catalogo.Buscar(dados.ProdutoID)
 	switch {
-	case !existe || produto.Categoria != "B":
+	case !existe || produto.Categoria != "B" || dados.Categoria != "B":
 		t.Fatalf("promoção de produto fora da categoria inscrita: %+v", dados)
+	case dados.Nome != produto.Nome || dados.PrecoOriginal != produto.Preco:
+		t.Fatalf("nome ou preço de tabela diferentes do catálogo: %+v", dados)
 	case dados.PrecoPromocional <= 0 || dados.PrecoPromocional >= produto.Preco:
 		t.Fatalf("preço promocional inesperado: %.2f (tabela %.2f)", dados.PrecoPromocional, produto.Preco)
 	case !dados.ValidaAte.After(time.Now()):
 		t.Fatalf("validade no passado: %v", dados.ValidaAte)
-	}
-	if len(notificador.enviados) != 1 {
-		t.Fatalf("esperava um e-mail, saíram %d", len(notificador.enviados))
+	case !slices.Equal(dados.Destinatarios, []string{"ana@exemplo.com"}):
+		t.Fatalf("destinatários inesperados: %v", dados.Destinatarios)
 	}
 }
 
-func TestFalhaAoPublicarAPromocaoNaoEnviaEmail(t *testing.T) {
-	s, _, notificador, publicador := montar(t)
+func TestFalhaAoPublicarAPromocaoDevolveErro(t *testing.T) {
+	s, _, publicador := montar(t)
 	publicador.falhar = true
 	inscrever(t, s, "ana@exemplo.com", "B")
 
 	if err := s.Promover(context.Background()); err == nil {
 		t.Fatal("com o broker fora do ar, Promover deveria devolver erro")
-	}
-	if len(notificador.enviados) != 0 {
-		t.Fatalf("sem a promoção registrada no Estoque, nenhum e-mail deveria sair, saíram %d", len(notificador.enviados))
 	}
 }
 

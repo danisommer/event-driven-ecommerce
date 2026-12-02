@@ -220,6 +220,9 @@ code { font-size: .85em; }
 .categorias { border: 1px solid var(--borda); border-radius: 10px; display: flex; flex-wrap: wrap; gap: 14px; padding: 10px 14px; }
 .categorias legend { font-size: .9rem; font-weight: 600; padding: 0 4px; }
 .opcao { display: inline-flex; align-items: center; gap: 6px; }
+.titulo-promocoes { margin: 20px 0 12px; }
+.promocao { border: 1px solid var(--sucesso); border-radius: var(--raio); padding: 14px; display: flex; flex-direction: column; gap: 6px; }
+
 .mensagem { margin: 0; font-size: .9rem; }
 .mensagem.sucesso { color: var(--sucesso); }
 .mensagem.erro { color: var(--erro); }
