@@ -26,7 +26,7 @@ const (
 	PedidoEnviado       = "pedido.enviado"
 	InteressePromocao   = "interesse.promocao"
 	InteresseCancelado  = "interesse.cancelado"
-	PromocaoCriada      = "promocao.criada"
+	PromocaoGerada      = "promocao.gerada"
 )
 
 // Nomes dos microsserviços. O nome identifica o produtor do evento e também a

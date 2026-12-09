@@ -2,11 +2,12 @@
 //
 //	go run ./cmd/principal
 //
-// Atende a API REST e o SSE do frontend na porta GATEWAY_PORTA, consulta os
-// produtos no MS Estoque (ESTOQUE_URL) e conversa com o resto do sistema pela
-// exchange eCommerce: publica pedido.criado, pedido.excluido,
+// Atende a API GraphQL do frontend em POST /graphql na porta GATEWAY_PORTA,
+// com as subscriptions transmitidas por graphql-sse, consulta os produtos na
+// API GraphQL do MS Estoque (ESTOQUE_URL) e conversa com o resto do sistema
+// pela exchange eCommerce: publica pedido.criado, pedido.excluido,
 // interesse.promocao e interesse.cancelado, e consome os eventos de status
-// dos pedidos.
+// dos pedidos e promocao.gerada.
 package main
 
 import (
@@ -61,9 +62,9 @@ func executar(ctx context.Context) error {
 	}
 
 	publicador := mensageria.NovoPublicador(conexao, chaveiro)
-	hub := principal.NovoHub()
+	notificacoes := principal.NovasNotificacoes()
 	estoque := principal.NovoClienteEstoque(rest.Ambiente("ESTOQUE_URL", urlEstoquePadrao))
-	servico := principal.NovoServico(principal.NovoRegistro(), estoque, publicador, hub.Publicar)
+	servico := principal.NovoServico(principal.NovoRegistro(), estoque, publicador, notificacoes)
 
 	consumidor, err := mensageria.NovoConsumidor(conexao, evento.FilaPrincipal, chaveiro)
 	if err != nil {
@@ -77,6 +78,7 @@ func executar(ctx context.Context) error {
 		evento.PagamentoAprovado,
 		evento.PagamentoRecusado,
 		evento.PedidoEnviado,
+		evento.PromocaoGerada,
 	)
 	if err != nil {
 		return err
@@ -84,7 +86,7 @@ func executar(ctx context.Context) error {
 
 	servidor := &http.Server{
 		Addr:    rest.Endereco("GATEWAY_PORTA", portaPadrao),
-		Handler: principal.NovoHandler(servico, hub, origens()),
+		Handler: principal.NovoHandler(servico, notificacoes, origens()),
 	}
 
 	return rest.Rodar(ctx, servidor, func(ctx context.Context) error {

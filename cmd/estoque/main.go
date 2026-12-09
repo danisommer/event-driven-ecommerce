@@ -3,8 +3,8 @@
 //	go run ./cmd/estoque
 //
 // Consome pedido.criado e pedido.excluido da exchange eCommerce e publica
-// pedido.estoque_ok ou estoque.indisponivel. Consome também promocao.criada.
-// Guarda saldo e promoções no SQLite (ESTOQUE_BANCO) e atende GET /produtos na
+// pedido.estoque_ok ou estoque.indisponivel. Consome também promocao.gerada.
+// Guarda saldo e promoções no SQLite (ESTOQUE_BANCO) e atende POST /graphql na
 // porta ESTOQUE_PORTA.
 package main
 
@@ -74,7 +74,7 @@ func executar(ctx context.Context) error {
 	err = consumidor.Vincular(evento.ExchangeECommerce,
 		evento.PedidoCriado,
 		evento.PedidoExcluido,
-		evento.PromocaoCriada,
+		evento.PromocaoGerada,
 	)
 	if err != nil {
 		return err

@@ -94,16 +94,16 @@ func exigirSaldo(t *testing.T, s *Servico, produtoID string, esperado int) {
 	}
 }
 
-func promocaoCriada(t *testing.T, produtoID string, preco float64, validaAte time.Time) evento.Envelope {
+func promocaoGerada(t *testing.T, produtoID string, preco float64, validaAte time.Time) evento.Envelope {
 	t.Helper()
-	env, err := evento.NovoEnvelope(evento.PromocaoCriada, evento.ServicoPromocoes, evento.DadosPromocaoCriada{
+	env, err := evento.NovoEnvelope(evento.PromocaoGerada, evento.ServicoPromocoes, evento.DadosPromocaoGerada{
 		ProdutoID:        produtoID,
 		PrecoPromocional: preco,
 		Desconto:         12,
 		ValidaAte:        validaAte,
 	})
 	if err != nil {
-		t.Fatalf("montando promocao.criada: %v", err)
+		t.Fatalf("montando promocao.gerada: %v", err)
 	}
 	return env
 }
@@ -123,7 +123,7 @@ func exigirPreco(t *testing.T, s *Servico, produtoID string, preco, original flo
 func TestPromocaoValidaMudaOPrecoDoProduto(t *testing.T) {
 	s, _ := montar(t)
 
-	tratar(t, s, promocaoCriada(t, "P005", 167.2, time.Now().Add(time.Hour)))
+	tratar(t, s, promocaoGerada(t, "P005", 167.2, time.Now().Add(time.Hour)))
 
 	exigirPreco(t, s, "P005", 167.2, 190)
 	exigirPreco(t, s, "P001", 4500, 0)
@@ -132,8 +132,8 @@ func TestPromocaoValidaMudaOPrecoDoProduto(t *testing.T) {
 func TestPromocaoNovaSubstituiAAnterior(t *testing.T) {
 	s, _ := montar(t)
 
-	tratar(t, s, promocaoCriada(t, "P005", 167.2, time.Now().Add(time.Hour)))
-	tratar(t, s, promocaoCriada(t, "P005", 150, time.Now().Add(time.Hour)))
+	tratar(t, s, promocaoGerada(t, "P005", 167.2, time.Now().Add(time.Hour)))
+	tratar(t, s, promocaoGerada(t, "P005", 150, time.Now().Add(time.Hour)))
 
 	exigirPreco(t, s, "P005", 150, 190)
 }
@@ -141,7 +141,7 @@ func TestPromocaoNovaSubstituiAAnterior(t *testing.T) {
 func TestPromocaoVencidaNaoValeMais(t *testing.T) {
 	s, _ := montar(t)
 
-	tratar(t, s, promocaoCriada(t, "P005", 167.2, time.Now().Add(-time.Minute)))
+	tratar(t, s, promocaoGerada(t, "P005", 167.2, time.Now().Add(-time.Minute)))
 
 	exigirPreco(t, s, "P005", 190, 0)
 }
@@ -149,7 +149,7 @@ func TestPromocaoVencidaNaoValeMais(t *testing.T) {
 func TestPromocaoDeProdutoInexistenteEDescartada(t *testing.T) {
 	s, _ := montar(t)
 
-	if err := s.Tratar(context.Background(), promocaoCriada(t, "P999", 10, time.Now().Add(time.Hour))); err == nil {
+	if err := s.Tratar(context.Background(), promocaoGerada(t, "P999", 10, time.Now().Add(time.Hour))); err == nil {
 		t.Fatal("uma promoção de produto inexistente deveria ser recusada")
 	}
 }

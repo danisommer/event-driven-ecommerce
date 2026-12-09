@@ -1,12 +1,13 @@
 // Package principal implementa o microsserviço Principal, o API Gateway da
-// loja: expõe a API REST consumida pelo frontend, transforma as ações do
-// usuário em eventos no RabbitMQ e avisa o frontend, por SSE, de cada mudança
-// de status dos pedidos.
+// loja: expõe a API GraphQL consumida pelo frontend, transforma as ações do
+// usuário em eventos no RabbitMQ e avisa o frontend, por GraphQL
+// Subscriptions, de cada mudança de status dos pedidos e das promoções das
+// categorias em que o consumidor se inscreveu.
 //
 // Publica pedido.criado, pedido.excluido, interesse.promocao e
 // interesse.cancelado. Consome pedido.estoque_ok, estoque.indisponivel,
-// pagamento.pendente, pagamento.aprovado, pagamento.recusado e
-// pedido.enviado.
+// pagamento.pendente, pagamento.aprovado, pagamento.recusado,
+// pedido.enviado e promocao.gerada.
 package principal
 
 import (

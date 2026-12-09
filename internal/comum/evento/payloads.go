@@ -96,12 +96,17 @@ type DadosInteresseCancelado struct {
 	Email string `json:"email"`
 }
 
-// DadosPromocaoCriada acompanha a routing key promocao.criada.
-// Publicado pelo Promoções, consumido pelo Estoque, que passa a vender o
-// produto pelo preço promocional até a validade.
-type DadosPromocaoCriada struct {
+// DadosPromocaoGerada acompanha a routing key promocao.gerada.
+// Publicado pelo Promoções. O Estoque passa a vender o produto pelo preço
+// promocional até a validade; o Principal avisa, por GraphQL Subscription,
+// os e-mails em Destinatarios, que são os inscritos na categoria do produto.
+type DadosPromocaoGerada struct {
 	ProdutoID        string    `json:"produto_id"`
+	Nome             string    `json:"nome"`
+	Categoria        string    `json:"categoria"`
+	PrecoOriginal    float64   `json:"preco_original"`
 	PrecoPromocional float64   `json:"preco_promocional"`
 	Desconto         int       `json:"desconto_percentual"`
 	ValidaAte        time.Time `json:"valida_ate"`
+	Destinatarios    []string  `json:"destinatarios"`
 }
